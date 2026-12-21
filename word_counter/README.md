@@ -1,10 +1,19 @@
-# Word CoUnter v1.2
+# Word CoUnter v1.3
 
-Счётчик слов для English writing с живой проверкой лимита и панелью статистики текста.
+Счётчик слов с живой проверкой лимита и панелью статистики текста.
+
+В меню **Theme** доступны Dark, Light, Midnight, Forest, Sakura, Abstract и Valorant.
+Тема и язык сохраняются в `%APPDATA%\WordCounter\preferences.json`.
+
+В меню **Text language** можно выбрать English, Deutsch или Русский.
+Язык влияет на распознавание сокращений и фильтрацию частых служебных слов
+в Top Repeats. Артикли, союзы, предлоги и другие слова из списка исключений
+по-прежнему входят в общее количество слов. Readability, Level и Grade рассчитываются только для English.
+Переключение сохраняет текст и лимиты. При первом запуске выбран English.
 
 ## Скачать
 
-Готовый `.exe` лежит в разделе **Releases** справа на странице репозитория. Python не нужен: скачай и запусти.
+[Скачать WordCounter-1.3.exe](https://github.com/utKyy/word_counter/releases/download/v1.3/WordCounter-1.3.exe). Python не нужен: скачай и запусти.
 
 > Windows может показать окно SmartScreen, потому что программа не подписана.
 > Нажми **Подробнее → Выполнить в любом случае**.

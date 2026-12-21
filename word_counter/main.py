@@ -1,4 +1,8 @@
 import sys
+import json
+import os
+from pathlib import Path
+from collections import namedtuple
 import re
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
@@ -9,16 +13,39 @@ from collections import Counter
 # CONFIGURATION
 # =========================
 
-BG = "#1e1e1e"
-PANEL = "#252526"
-EDITOR_BG = "#181818"
-BORDER = "#3c3c3c"
-TEXT = "#d4d4d4"
-MUTED = "#858585"
-ACCENT = "#007acc"
-GREEN = "#4ec9b0"
-RED = "#f48771"
-YELLOW = "#dcdcaa"
+Palette = namedtuple("Palette", "bg panel editor border text muted accent on_accent green red yellow")
+THEMES = {
+    "Dark": Palette("#1e1e1e", "#252526", "#181818", "#454549", "#e4e4e7", "#aeafb6", "#1683dc", "#ffffff", "#4ec9b0", "#ff9286", "#dcdcaa"),
+    "Light": Palette("#f5f5f5", "#e9edf3", "#ffffff", "#c5ceda", "#172339", "#515f73", "#145cc2", "#ffffff", "#086b4a", "#ac263e", "#855200"),
+    "Midnight": Palette("#0f172a", "#1b2540", "#0b1121", "#39456b", "#eef0ff", "#abb7d9", "#b29aff", "#140f29", "#65dfc2", "#ff8ba6", "#ffda88"),
+    "Forest": Palette("#14251e", "#1d352b", "#0e1e18", "#385947", "#e4f6e8", "#a3c6b3", "#76e5b7", "#10261c", "#86efac", "#ffa38e", "#efda8f"),
+    "Sakura": Palette("#fff0f5", "#fce0eb", "#fffbfd", "#e6b3ca", "#472237", "#78465e", "#ae225f", "#ffffff", "#12634b", "#aa173a", "#854505"),
+    "Abstract": Palette("#252429", "#473d39", "#2c2624", "#71645f", "#fff4ef", "#dfc7be", "#ffd0bd", "#302522", "#abdac3", "#ff9f95", "#ffdbab"),
+    "Valorant": Palette("#0f1923", "#182a37", "#0a141e", "#36505e", "#ece8e1", "#abc0ca", "#ff4655", "#09121b", "#57e4c4", "#ff7380", "#ffda91"),
+}
+BG, PANEL, EDITOR_BG, BORDER, TEXT, MUTED, ACCENT, _, GREEN, RED, YELLOW = THEMES["Dark"]
+settings_path = Path(os.getenv("APPDATA") or Path.home()) / "WordCounter" / "preferences.json"
+
+
+def load_preferences():
+    try:
+        data = json.loads(settings_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+preferences = load_preferences()
+
+
+def save_preferences(event=None):
+    try:
+        settings_path.parent.mkdir(parents=True, exist_ok=True)
+        data = {"theme": theme_var.get(), "language": language_var.get()}
+        settings_path.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        messagebox.showwarning("Word Counter", "Could not save your preferences.")
+
 
 PRESETS = {
     "Essay": (191, 259),
@@ -31,33 +58,29 @@ PRESETS = {
 # =========================
 
 root = tk.Tk()
-root.title("Word CoUnter v1.2")
+root.title("Word CoUnter v1.3")
 root.configure(bg=BG)
 
 style = ttk.Style()
 style.theme_use("clam")
-style.configure(
-    "TCombobox",
-    fieldbackground=PANEL,
-    background=PANEL,
-    foreground=TEXT,
-    arrowcolor=TEXT,
-    bordercolor=BORDER,
-    padding=5,
-)
-style.map(
-    "TCombobox",
-    fieldbackground=[("readonly", PANEL)],
-    foreground=[("readonly", TEXT)],
-    selectbackground=[("readonly", PANEL)],
-    selectforeground=[("readonly", TEXT)],
-)
 
 
-root.option_add("*TCombobox*Listbox.background", PANEL)
-root.option_add("*TCombobox*Listbox.foreground", TEXT)
-root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
-root.option_add("*TCombobox*Listbox.selectForeground", "white")
+def style_controls(c):
+    style.configure("TCombobox", fieldbackground=c.panel, background=c.panel,
+                    foreground=c.text, arrowcolor=c.text, bordercolor=c.border,
+                    lightcolor=c.panel, darkcolor=c.panel, padding=5)
+    style.map("TCombobox", fieldbackground=[("readonly", c.panel)],
+              foreground=[("readonly", c.text)], selectbackground=[("readonly", c.panel)],
+              selectforeground=[("readonly", c.text)], background=[("active", c.border)],
+              bordercolor=[("focus", c.accent), ("active", c.accent)])
+    style.configure("Vertical.TScrollbar", background=c.panel, troughcolor=c.editor,
+                    bordercolor=c.editor, arrowcolor=c.text, lightcolor=c.panel, darkcolor=c.panel)
+    style.map("Vertical.TScrollbar", background=[("active", c.border)])
+    for box in (theme_box, language_box, mode_box):
+        popup = root.tk.call("ttk::combobox::PopdownWindow", box)
+        root.tk.call(str(popup) + ".f.l", "configure", "-background", c.panel,
+                     "-foreground", c.text, "-selectbackground", c.accent,
+                     "-selectforeground", c.on_accent)
 
 
 # =========================
@@ -105,7 +128,14 @@ ABBREVIATIONS = {
 SENTENCE_END = re.compile(r'([.!?]+["\')\]]*)\s+')
 
 
-def split_sentences(text):
+LANGUAGE_ABBREVIATIONS = {
+    "English": ABBREVIATIONS,
+    "Deutsch": {"dr", "prof", "hr", "fr", "nr", "str", "bzw", "ca", "z.b", "u.a", "vgl"},
+    "Русский": {"г", "ул", "д", "кв", "им", "акад", "проф", "стр", "рис", "т.е", "т.к"},
+}
+
+
+def split_sentences(text, language="English"):
     sentences = []
 
     # перенос строки всегда завершает предложение (заголовки, списки, абзацы)
@@ -129,7 +159,7 @@ def split_sentences(text):
                 chunk = line[start:match.start(1)]
                 if chunk.split():
                     last = chunk.split()[-1].strip("\"'([").lower()
-                    if last in ABBREVIATIONS:
+                    if last in LANGUAGE_ABBREVIATIONS[language]:
                         continue
                     if len(last) == 1 and last.isalpha() and last not in ("i", "a"):
                         continue
@@ -143,8 +173,8 @@ def split_sentences(text):
     return [s for s in sentences if count_words(s) > 0]
 
 
-def sentence_stats(text):
-    sentences = split_sentences(text)
+def sentence_stats(text, language="English"):
+    sentences = split_sentences(text, language)
     if not sentences:
         return 0, 0.0, 0
 
@@ -197,16 +227,64 @@ def readability(text):
     return score, grade, readability_label(score)
 
 
-STOPWORDS = {
-    "the", "and", "for", "are", "but", "not", "you", "all", "any", "can",
-    "had", "her", "was", "one", "our", "out", "has", "his", "how", "its",
-    "who", "did", "get", "she", "him", "that", "this", "with", "have",
-    "from", "they", "will", "would", "there", "their", "what", "about",
-    "which", "when", "your", "than", "them", "then", "were", "been",
-    "into", "also", "just", "more", "some", "such", "only", "very",
+# These lists affect Top Repeats only. Keep emphasis words like "very".
+LANGUAGE_STOPWORDS = {
+    "English": frozenset("""
+        a an the and or nor but yet so for as if then than that whether either neither
+        both also because since unless until while whereas although though even once
+        whenever wherever when where why how however therefore thus hence otherwise
+        moreover furthermore nevertheless despite during before after throughout
+        about above across against along among around at behind below beneath beside
+        besides between beyond by down except from in inside into near of off on onto
+        out outside over past through to towards toward under up upon via with within
+        without per like according instead
+        i me my mine myself you your yours yourself yourselves he him his himself she
+        her hers herself it its itself we us our ours ourselves they them their theirs
+        themselves this these those who whom whose which what there here such some any
+        all each every other another one more most much many few less no not only just
+        am is are was were be been being have has had having do does did done get got
+        can cannot could may might must shall should will would
+        i'm i've i'd i'll you're you've you'd you'll he's he'd he'll she's she'd she'll
+        it's it'll we're we've we'd we'll they're they've they'd they'll that's there's
+        isn't aren't wasn't weren't don't doesn't didn't haven't hasn't hadn't can't
+        couldn't won't wouldn't shouldn't mustn't
+    """.split()),
+    "Deutsch": frozenset("""
+        der die das den dem des ein eine einer einen einem eines kein keine keiner
+        keinen keinem keines dieser diese dieses diesem diesen jener jene jenem jenen jenes
+        und oder aber auch wenn als dass daß denn doch sondern weil obwohl ob sobald
+        solange während bevor nachdem bis seit seitdem falls sofern damit sodass indem
+        trotzdem deshalb deswegen daher darum also dann sowohl weder noch entweder
+        jedoch allerdings nur zwar wie warum wann wo wer wen wem wessen was welcher
+        welche welches welchem welchen
+        an auf aus bei durch für gegen hinter in mit nach neben ohne über um unter
+        von vor zu zwischen trotz wegen statt außer gegenüber entlang innerhalb außerhalb
+        am ans aufs beim durchs fürs im ins vom zum zur überm übers ums vorm
+        ich du er sie es wir ihr mich dich sich uns euch mir dir ihm ihn ihnen man
+        mein meine meiner meinem meinen meines dein deine deiner deinem deinen deines
+        sein seine seiner seinem seinen seines ihre ihrer ihrem ihren ihres unser unsere
+        unserer unserem unseren unseres euer eure eurer eurem euren eures
+        bin bist ist sind seid war warst waren wart wäre wären gewesen habe hast hat
+        haben habt hatte hatten werde wirst wird werden werdet wurde wurden würde würden
+        kann können muss müssen soll sollen darf dürfen will wollen möchte möchten
+        nicht schon hier dort alle alles immer wieder
+    """.split()),
+    "Русский": frozenset("""
+        и а но или либо да зато однако также тоже что чтобы если когда пока как так
+        будто словно точно хотя хоть потому поэтому поскольку ибо ведь даже лишь только
+        чем причём причем притом чтоб тогда где куда откуда отчего почему
+        зачем раз пусть пускай несмотря благодаря вследствие ввиду согласно между
+        для при без про над под перед через после около возле среди кроме вокруг рядом
+        против ради насчёт насчет вместо вдоль вне из-за из-под обо подо надо
+        ещё еще уже же вот это тот этот эта эти того тому тем тех этим этом этих эту
+        я ты он она оно мы вы они его её ее ему неё нее него них ним им ими
+        мне меня тебя тебе нас вам вас нам себя себе собой свой своя свои
+        мой моя моё мое мои твой твоя твои наш наша наши ваш ваша ваши кто кого кому
+        который которая которое которые которых которого которую которым которой
+        какой какая какие все всё всех всем каждый есть был была было были будет будут
+        быть буду будем будешь будете можно надо нужно нет здесь там тут всегда
+    """.split()),
 }
-# "very" в списке нет намеренно: повторы "very" как раз нужно ловить
-STOPWORDS.discard("very")
 
 
 def format_time(seconds):
@@ -216,7 +294,7 @@ def format_time(seconds):
     return f"{seconds // 60} min {seconds % 60} s"
 
 
-def writing_stats(text):
+def writing_stats(text, language="English"):
     """Возвращает словарь с показателями или None, если слов нет."""
     tokens = [re.sub(r"^\W+|\W+$", "", t).lower() for t in text.split()]
     tokens = [t for t in tokens if any(ch.isalnum() for ch in t)]
@@ -225,7 +303,9 @@ def writing_stats(text):
 
     total = len(tokens)
     unique = len(set(tokens))
-    counts = Counter(t for t in tokens if len(t) >= 3 and t not in STOPWORDS)
+    stopwords = LANGUAGE_STOPWORDS[language]
+    repeat_tokens = (t.replace("’", "'") for t in tokens)
+    counts = Counter(t for t in repeat_tokens if len(t) >= 3 and t not in stopwords)
 
     return {
         "unique": unique,
@@ -249,6 +329,7 @@ def update_verdict(word_count):
     limits = get_limits()
 
     if limits is None:
+        result_label.config(text="CHECK LIMITS", fg=RED)
         result_details.config(
             text="Min and Max must be numbers, and Min can't be bigger than Max."
         )
@@ -281,12 +362,13 @@ def update_statistics(event=None):
 
     if stats_visible:
         text = text_input.get("1.0", "end-1c")
-        sentence_count, avg_len, longest = sentence_stats(text)
+        language = language_var.get()
+        sentence_count, avg_len, longest = sentence_stats(text, language)
         update_stats_panel(
             word_count, char_count, paragraph_count,
             sentence_count, avg_len, longest,
-            readability(text),
-            writing_stats(text)
+            readability(text) if language == "English" else None,
+            writing_stats(text, language)
         )
 
     update_verdict(word_count)
@@ -369,7 +451,7 @@ def is_dirty():
 def update_title():
     name = current_file.split("/")[-1].split("\\")[-1] if current_file else "Untitled"
     mark = "*" if is_dirty() else ""
-    root.title(f"{mark}{name} - Word CoUnter v1.2")
+    root.title(f"{mark}{name} - Word CoUnter v1.3")
 
 
 def on_modified(event=None):
@@ -527,15 +609,38 @@ def clear_text():
 header = tk.Frame(root, bg=BG)
 header.pack(fill=tk.X, padx=20, pady=(16, 12))
 
-tk.Label(
+brand = tk.Label(
     header, text="WORD COUNTER",
     font=("Consolas", 19, "bold"), bg=BG, fg=TEXT
-).pack(side=tk.LEFT)
+)
+brand.pack(side=tk.LEFT)
+stripes = tk.Canvas(header, width=58, height=20, bg=BG, highlightthickness=0)
+for i, color in enumerate(("#ff4655", "#ff4655", "#ece8e1")):
+    x = 14 * i
+    stripes.create_polygon(x, 18, x+9, 2, x+18, 2, x+9, 18, fill=color)
 
+theme_var = tk.StringVar(value="Dark")
+theme_box = ttk.Combobox(header, textvariable=theme_var, values=tuple(THEMES),
+                         state="readonly", width=10, font=("Segoe UI", 10))
+theme_box.pack(side=tk.RIGHT, pady=8)
+tk.Label(header, text="Theme", font=("Segoe UI", 10), bg=BG, fg=TEXT).pack(
+    side=tk.RIGHT, padx=(18, 8))
+
+language_var = tk.StringVar(value="English")
+if preferences.get("language") in tuple(LANGUAGE_ABBREVIATIONS):
+    language_var.set(preferences["language"])
+if preferences.get("theme") in tuple(THEMES):
+    theme_var.set(preferences["theme"])
+language_box = ttk.Combobox(
+    header, textvariable=language_var, values=tuple(LANGUAGE_ABBREVIATIONS),
+    state="readonly", width=10, font=("Segoe UI", 10)
+)
+language_box.pack(side=tk.RIGHT, pady=8)
+language_box.bind("<<ComboboxSelected>>", update_statistics)
+language_box.bind("<<ComboboxSelected>>", save_preferences, add="+")
 tk.Label(
-    header, text="ENGLISH WRITING",
-    font=("Consolas", 9), bg=BG, fg=ACCENT
-).pack(side=tk.RIGHT, pady=8)
+    header, text="Text language", font=("Segoe UI", 10), bg=BG, fg=TEXT
+).pack(side=tk.RIGHT, padx=8)
 
 
 # =========================
@@ -616,10 +721,7 @@ text_input = tk.Text(
     relief=tk.FLAT, borderwidth=0
 )
 
-scrollbar = tk.Scrollbar(
-    editor_frame, command=text_input.yview,
-    bg=PANEL, troughcolor=EDITOR_BG
-)
+scrollbar = ttk.Scrollbar(editor_frame, command=text_input.yview)
 text_input.configure(yscrollcommand=scrollbar.set)
 
 scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
@@ -795,20 +897,16 @@ text_input.bind("<FocusOut>", lambda e: editor_frame.config(highlightbackground=
 # =========================
 
 def make_button(parent, text, command, primary=False):
-    normal = ACCENT if primary else PANEL
-    hover = "#1683c7" if primary else BORDER
-    fg = "white" if primary else TEXT
-
     btn = tk.Button(
         parent, text=text, command=command,
-        bg=normal, fg=fg,
-        activebackground=hover, activeforeground=fg,
+        bg=ACCENT if primary else PANEL, fg=TEXT,
+        activebackground=BORDER, activeforeground=TEXT,
         font=("Consolas", 10, "bold" if primary else "normal"),
         relief=tk.FLAT, bd=0, cursor="hand2",
         padx=14 if primary else 12, pady=9
     )
-    btn.bind("<Enter>", lambda e: btn.config(bg=hover))
-    btn.bind("<Leave>", lambda e: btn.config(bg=normal))
+    btn.bind("<Enter>", lambda e: btn.config(bg=btn["activebackground"]))
+    btn.bind("<Leave>", lambda e: btn.config(bg=ACCENT if primary else PANEL))
     return btn
 
 
@@ -820,7 +918,8 @@ make_button(actions, "Stats", toggle_stats).pack(side=tk.LEFT, padx=8)
 
 # справа налево: Save As, Save, Open
 make_button(actions, "Save As", save_file_as).pack(side=tk.RIGHT)
-make_button(actions, "Save", save_file).pack(side=tk.RIGHT, padx=8)
+save_button = make_button(actions, "Save", save_file, primary=True)
+save_button.pack(side=tk.RIGHT, padx=8)
 make_button(actions, "Open", open_file).pack(side=tk.RIGHT)
 
 
@@ -850,6 +949,52 @@ result_details.pack(anchor=tk.W, padx=12, pady=(0, 10))
 # START
 # =========================
 
+def collect_colors(widget):
+    # Remember each widget's original color roles once, even for hidden panels.
+    roles = dict(zip(THEMES["Dark"], Palette._fields))
+    for option in ("background", "foreground", "highlightbackground", "insertbackground",
+                   "buttonbackground", "activebackground"):
+        if option in widget.keys():
+            role = roles.get(str(widget[option]))
+            if role:
+                yield widget, option, role
+    for child in widget.winfo_children():
+        yield from collect_colors(child)
+
+
+color_bindings = list(collect_colors(root))
+
+
+def apply_theme(event=None):
+    global ACCENT, BORDER, PANEL, MUTED, GREEN, RED, YELLOW
+    name = theme_var.get()
+    c = THEMES[name]
+    ACCENT, BORDER, PANEL, MUTED = c.accent, c.border, c.panel, c.muted
+    GREEN, RED, YELLOW = c.green, c.red, c.yellow
+    for widget, option, role in color_bindings:
+        widget.configure(**{option: getattr(c, role)})
+    style_controls(c)
+    for field in (text_input, min_spin, max_spin):
+        field.configure(selectbackground=c.accent, selectforeground=c.on_accent)
+    context_menu.configure(activeforeground=c.on_accent)
+    save_button.configure(fg=c.on_accent, activebackground=c.accent, activeforeground=c.on_accent)
+    editor_frame.configure(highlightbackground=c.accent if root.focus_get() == text_input else c.border)
+    tactical = name == "Valorant"
+    if tactical:
+        stripes.pack(side=tk.LEFT, padx=8)
+    else:
+        stripes.pack_forget()
+    brand.configure(text="WORD COUNTER",
+                    font=("Consolas", 19, "bold italic" if tactical else "bold"),
+                    fg=c.accent if name in ("Abstract", "Valorant") else c.text)
+    result_frame.configure(highlightbackground=c.accent if tactical else c.border)
+    update_statistics()
+    if event is not None:
+        save_preferences()
+
+
+theme_box.bind("<<ComboboxSelected>>", apply_theme)
+apply_theme()
 update_limits()
 update_title()
 text_input.focus_set()
